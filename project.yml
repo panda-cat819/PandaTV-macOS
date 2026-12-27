@@ -1,0 +1,38 @@
+name: PandaTV-macOS
+options:
+  bundleIdPrefix: com.pandatv
+  deploymentTarget:
+    macOS: "12.0"
+  xcodeVersion: "15.4"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.5.1"
+    CURRENT_PROJECT_VERSION: "1"
+    MACOSX_DEPLOYMENT_TARGET: "12.0"
+    ARCHS: "arm64 x86_64"
+    ONLY_ACTIVE_ARCH: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+
+targets:
+  PandaTV:
+    type: application
+    platform: macOS
+    deploymentTarget: "12.0"
+    sources:
+      - path: PandaTV
+        excludes:
+          - "**/.DS_Store"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pandatv.macos
+        PRODUCT_NAME: PandaTV
+        INFOPLIST_FILE: PandaTV/App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_STRICT_CONCURRENCY: minimal

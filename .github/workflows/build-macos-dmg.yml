@@ -1,0 +1,70 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    name: Build PandaTV Universal macOS DMG (12.0+)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Universal PandaTV.app (arm64 + x86_64, macOS 12.0+)
+        run: |
+          xcodebuild \
+            -project PandaTV-macOS.xcodeproj \
+            -scheme PandaTV \
+            -configuration Release \
+            -derivedDataPath build \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            MACOSX_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Verify Universal Binary & Package DMG
+        run: |
+          APP_PATH="build/Build/Products/Release/PandaTV.app"
+          lipo -info "$APP_PATH/Contents/MacOS/PandaTV"
+          mkdir -p dmg_stage
+          cp -R "$APP_PATH" dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create \
+            -volname "PandaTV" \
+            -srcfolder dmg_stage \
+            -ov \
+            -format UDZO \
+            PandaTV-macOS.dmg
+          ls -lh PandaTV-macOS.dmg
+
+      - name: Upload DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PandaTV-macOS-DMG
+          path: PandaTV-macOS.dmg
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PandaTV-macOS.dmg
+          generate_release_notes: true
