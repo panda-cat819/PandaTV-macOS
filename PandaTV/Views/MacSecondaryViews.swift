@@ -5,15 +5,19 @@ import SwiftUI
 
 struct MacDetailView: View {
     @State private var currentVideo: VideoItem
-    let variants: [VideoItem]
+    @State private var allVariants: [VideoItem]
     let onBack: () -> Void
     let onPlay: (VideoItem, PlaySourceGroup, Int) -> Void
 
     @ObservedObject private var downloadManager = MacDownloadManager.shared
     @ObservedObject private var favoritesManager = FavoritesManager.shared
     @ObservedObject private var historyManager = HistoryManager.shared
+    @ObservedObject private var sourceManager = SourceManager.shared
     @State private var selectedGroupIndex = 0
     @State private var isRefreshing = false
+    @State private var isSearchingAlternatives = false
+    @State private var isPingingSources = false
+    @State private var fallbackNotice: String?
 
     init(
         initialVideo: VideoItem,
@@ -22,7 +26,7 @@ struct MacDetailView: View {
         onPlay: @escaping (VideoItem, PlaySourceGroup, Int) -> Void
     ) {
         self._currentVideo = State(initialValue: initialVideo)
-        self.variants = variants.isEmpty ? [initialVideo] : variants
+        self._allVariants = State(initialValue: variants.isEmpty ? [initialVideo] : variants)
         self.onBack = onBack
         self.onPlay = onPlay
     }
@@ -48,6 +52,22 @@ struct MacDetailView: View {
                     Button(action: { favoritesManager.toggle(currentVideo) }) {
                         Label(isFav ? "已收藏" : "加入收藏", systemImage: isFav ? "heart.fill" : "heart")
                     }
+                }
+
+                if let notice = fallbackNotice {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundColor(.green)
+                        Text(notice)
+                            .font(.subheadline)
+                        Spacer()
+                        Button("知道了") { fallbackNotice = nil }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
+                    .padding(10)
+                    .background(Color.green.opacity(0.12))
+                    .cornerRadius(8)
                 }
 
                 HStack(alignment: .top, spacing: 20) {
@@ -98,14 +118,59 @@ struct MacDetailView: View {
                     }
                 }
 
-                if variants.count > 1 {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("切換片源").font(.headline)
+                // Always-visible source switcher with live latency & alternative discovery
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Text("切換片源（共 \(allVariants.count) 個）").font(.headline)
+                        Spacer()
+                        Button(action: { Task { await discoverAlternativeSources(autoSwitchIfDead: false) } }) {
+                            HStack(spacing: 4) {
+                                if isSearchingAlternatives {
+                                    ProgressView().scaleEffect(0.55)
+                                } else {
+                                    Image(systemName: "magnifyingglass")
+                                }
+                                Text(isSearchingAlternatives ? "搜尋中…" : "搜尋其他片源")
+                            }
+                            .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isSearchingAlternatives)
+
+                        Button(action: { Task { await pingVariantSources() } }) {
+                            HStack(spacing: 4) {
+                                if isPingingSources {
+                                    ProgressView().scaleEffect(0.55)
+                                } else {
+                                    Image(systemName: "speedometer")
+                                }
+                                Text(isPingingSources ? "測速中…" : "測速")
+                            }
+                            .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isPingingSources)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(variants) { v in
-                                Button(v.sourceName) {
+                            ForEach(allVariants) { v in
+                                let ms = sourceManager.latencyMap[v.sourceID]
+                                Button(action: {
                                     currentVideo = v
                                     selectedGroupIndex = 0
+                                    if v.playGroups.isEmpty {
+                                        Task { await fetchCurrentDetailIfNeeded() }
+                                    }
+                                }) {
+                                    HStack(spacing: 5) {
+                                        Text(v.sourceName)
+                                        if let ms = ms {
+                                            Text(ms < 0 ? "逾時" : "\(ms)ms")
+                                                .font(.caption2.bold())
+                                                .foregroundColor(ms < 0 ? .red : (ms < 1200 ? .green : .orange))
+                                        }
+                                    }
                                 }
                                 .buttonStyle(.bordered)
                                 .tint(v.id == currentVideo.id ? .accentColor : .secondary)
@@ -172,20 +237,100 @@ struct MacDetailView: View {
                             .cornerRadius(8)
                         }
                     }
-                } else if isRefreshing {
-                    ProgressView("載入集數中…")
+                } else if isRefreshing || isSearchingAlternatives {
+                    ProgressView(isSearchingAlternatives ? "原片源無回應，正在自動搜尋可用片源…" : "載入集數中…")
                 }
             }
             .padding(20)
         }
         .task {
-            guard currentVideo.playGroups.isEmpty else { return }
-            guard let src = SourceManager.shared.sources.first(where: { $0.id == currentVideo.sourceID }) else { return }
-            isRefreshing = true
-            if let full = try? await AppleCMSClient.shared.fetchDetail(source: src, vodID: currentVideo.vodID) {
-                currentVideo = full
+            await ensureFullDetailLoaded()
+        }
+    }
+
+    private func fetchCurrentDetailIfNeeded() async {
+        guard currentVideo.playGroups.isEmpty,
+              let src = sourceManager.sources.first(where: { $0.id == currentVideo.sourceID }) else { return }
+        isRefreshing = true
+        if let full = try? await AppleCMSClient.shared.fetchDetail(source: src, vodID: currentVideo.vodID) {
+            currentVideo = full
+            allVariants = allVariants.map { $0.id == full.id ? full : $0 }
+        }
+        isRefreshing = false
+    }
+
+    private func ensureFullDetailLoaded() async {
+        let isSourceLive = sourceManager.activeSources.contains(where: { $0.id == currentVideo.sourceID })
+        if currentVideo.playGroups.isEmpty {
+            await fetchCurrentDetailIfNeeded()
+        }
+        let needsFallback = !isSourceLive || currentVideo.playGroups.isEmpty
+        if needsFallback {
+            if let existing = allVariants.first(where: { v in
+                v.id != currentVideo.id &&
+                !v.playGroups.isEmpty &&
+                sourceManager.activeSources.contains(where: { $0.id == v.sourceID })
+            }) {
+                currentVideo = existing
+                selectedGroupIndex = 0
+                fallbackNotice = "原片源已失效，已自動切換至「\(existing.sourceName)」"
+                await pingVariantSources()
+            } else {
+                await discoverAlternativeSources(autoSwitchIfDead: true)
             }
-            isRefreshing = false
+        } else {
+            async let pingTask: Void = pingVariantSources()
+            if allVariants.count <= 1 {
+                await discoverAlternativeSources(autoSwitchIfDead: false)
+            }
+            await pingTask
+        }
+    }
+
+    private func discoverAlternativeSources(autoSwitchIfDead: Bool) async {
+        guard !isSearchingAlternatives else { return }
+        isSearchingAlternatives = true
+        defer { isSearchingAlternatives = false }
+
+        let found = await AppleCMSClient.shared.findAlternativeSources(
+            for: currentVideo.title,
+            sources: sourceManager.activeSources,
+            excludingSourceID: currentVideo.sourceID
+        )
+        var existingIDs = Set(allVariants.map(\.sourceID))
+        var merged = allVariants
+        for item in found {
+            if existingIDs.insert(item.sourceID).inserted {
+                merged.append(item)
+            }
+        }
+        allVariants = merged
+
+        if autoSwitchIfDead, let best = found.first {
+            currentVideo = best
+            selectedGroupIndex = 0
+            fallbackNotice = "原片源已失效，已自動切換至「\(best.sourceName)」"
+        }
+        await pingVariantSources()
+    }
+
+    private func pingVariantSources() async {
+        guard !isPingingSources else { return }
+        isPingingSources = true
+        defer { isPingingSources = false }
+
+        let targetIDs = Set(allVariants.map(\.sourceID))
+        let targets = sourceManager.sources.filter { targetIDs.contains($0.id) }
+        await withTaskGroup(of: (String, Int).self) { group in
+            for src in targets {
+                group.addTask {
+                    let ms = await AppleCMSClient.shared.ping(source: src) ?? -1
+                    return (src.id, ms)
+                }
+            }
+            for await (id, ms) in group {
+                sourceManager.latencyMap[id] = ms
+            }
         }
     }
 }
@@ -262,7 +407,7 @@ struct MacSearchView: View {
                 doneCount += 1
                 if !batch.isEmpty {
                     rawResults.append(contentsOf: batch)
-                    results = AppleCMSClient.aggregate(rawResults)
+                    results = AppleCMSClient.aggregateSearchResults(rawResults, query: trimmed)
                 }
             }
             if !Task.isCancelled { isSearching = false }

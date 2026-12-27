@@ -185,7 +185,9 @@ struct MacMainView: View {
                                 MacExploreView(
                                     onOpenVideo: { v, vars in detailSelection = (v, vars) },
                                     onResume: { item in
-                                        if let grp = item.video.playGroups.first(where: { $0.name == item.groupName }) ?? item.video.preferredPlayGroup {
+                                        let hasLiveSource = SourceManager.shared.activeSources.contains(where: { $0.id == item.video.sourceID })
+                                        if hasLiveSource,
+                                           let grp = item.video.playGroups.first(where: { $0.name == item.groupName }) ?? item.video.preferredPlayGroup {
                                             let idx = min(item.episodeIndex, max(grp.episodes.count - 1, 0))
                                             activePlayer = .online(video: item.video, group: grp, startIndex: idx)
                                         } else {
@@ -276,12 +278,14 @@ struct MacExploreView: View {
                             }
                             Divider()
                             ForEach(sourceManager.activeSources) { src in
-                                Button(selectedSource?.id == src.id ? "✓ \(src.name)" : src.name) {
+                                let ms = sourceManager.latencyMap[src.id]
+                                let suffix = ms.map { $0 < 0 ? " (逾時)" : " (\($0)ms)" } ?? ""
+                                Button((selectedSource?.id == src.id ? "✓ \(src.name)" : src.name) + suffix) {
                                     selectedSourceID = src.id
                                 }
                             }
                         }
-                        .frame(width: 160)
+                        .frame(width: 175)
                     }
 
                     Button(action: { Task { await loadInitial() } }) {
