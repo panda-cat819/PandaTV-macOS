@@ -225,38 +225,72 @@ struct MacExploreView: View {
     @ObservedObject private var historyManager = HistoryManager.shared
     @ObservedObject private var favoritesManager = FavoritesManager.shared
 
-    @State private var selectedSourceID: String?
+    @State private var selectedSourceID: String? = nil // nil = 全部資源（預設）
+    @State private var selectedPlatform: ExplorePlatform = .all
     @State private var selectedCategory: ExploreCategory = .latest
     @State private var selectedSort: ExploreSortOrder = .latest
-    @State private var videos: [VideoItem] = []
+    @State private var videos: [AggregatedVideo] = []
     @State private var currentPage = 1
     @State private var isLoading = false
     @State private var isLoadingMore = false
     @State private var errorText: String?
 
     private var selectedSource: VideoSource? {
-        if let id = selectedSourceID, let m = sourceManager.activeSources.first(where: { $0.id == id }) {
-            return m
-        }
-        return sourceManager.activeSources.first
+        guard let id = selectedSourceID else { return nil }
+        return sourceManager.activeSources.first(where: { $0.id == id })
+    }
+
+    private var targetSources: [VideoSource] {
+        if let single = selectedSource { return [single] }
+        return sourceManager.activeSources
     }
 
     private var taskKey: String {
-        "\(selectedSource?.id ?? "none")_\(selectedCategory.rawValue)_\(selectedSort.rawValue)"
+        "\(selectedSource?.id ?? "ALL")_\(selectedPlatform.rawValue)_\(selectedCategory.rawValue)_\(selectedSort.rawValue)_\(sourceManager.activeSources.count)"
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Top controls
-                HStack(spacing: 10) {
-                    ForEach(ExploreCategory.allCases) { cat in
-                        Button(cat.rawValue) { selectedCategory = cat }
+            VStack(alignment: .leading, spacing: 18) {
+                // Row 1: 主類 (全部 / Netflix / Disney / HBO / 紅果) + Source Picker (全部資源預設)
+                HStack(spacing: 8) {
+                    ForEach(ExplorePlatform.allCases) { plat in
+                        Button(plat.rawValue) { selectedPlatform = plat }
                             .buttonStyle(.borderedProminent)
-                            .tint(selectedCategory == cat ? .accentColor : Color.secondary.opacity(0.25))
+                            .tint(selectedPlatform == plat ? .accentColor : Color.secondary.opacity(0.25))
                     }
 
-                    Divider().frame(height: 20)
+                    Spacer()
+
+                    if !sourceManager.activeSources.isEmpty {
+                        Menu(selectedSource?.name ?? "全部資源") {
+                            Button(selectedSource == nil ? "✓ 全部資源（整合）" : "全部資源（整合）") {
+                                selectedSourceID = nil
+                            }
+                            Divider()
+                            ForEach(sourceManager.activeSources) { src in
+                                Button(selectedSource?.id == src.id ? "✓ \(src.name)" : src.name) {
+                                    selectedSourceID = src.id
+                                }
+                            }
+                        }
+                        .frame(width: 160)
+                    }
+
+                    Button(action: { Task { await loadInitial() } }) {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+
+                // Row 2: 子類 (最新上架 / 動漫 / 電影 / 電視劇 / 綜藝) + 排序
+                HStack(spacing: 8) {
+                    ForEach(ExploreCategory.allCases) { cat in
+                        Button(cat.rawValue) { selectedCategory = cat }
+                            .buttonStyle(.bordered)
+                            .tint(selectedCategory == cat ? .accentColor : .secondary)
+                    }
+
+                    Divider().frame(height: 18)
 
                     ForEach(ExploreSortOrder.allCases) { ord in
                         Button(ord.rawValue) { selectedSort = ord }
@@ -266,18 +300,9 @@ struct MacExploreView: View {
 
                     Spacer()
 
-                    if sourceManager.activeSources.count > 1 {
-                        Menu(selectedSource?.name ?? "選擇片源") {
-                            ForEach(sourceManager.activeSources) { src in
-                                Button(src.name) { selectedSourceID = src.id }
-                            }
-                        }
-                        .frame(width: 150)
-                    }
-
-                    Button(action: { Task { await loadInitial() } }) {
-                        Image(systemName: "arrow.clockwise")
-                    }
+                    Text(selectedSource == nil ? "整合前 \(min(sourceManager.activeSources.count, 6)) 源 · 年份優先" : selectedSource!.name)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 // Favorites Row
@@ -330,7 +355,7 @@ struct MacExploreView: View {
                 if isLoading && videos.isEmpty {
                     HStack {
                         Spacer()
-                        ProgressView("載入中…").padding(40)
+                        ProgressView("載入「\(selectedPlatform.rawValue) · \(selectedCategory.rawValue)」中…").padding(40)
                         Spacer()
                     }
                 } else if let err = errorText, videos.isEmpty {
@@ -342,9 +367,12 @@ struct MacExploreView: View {
                     .padding(40)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 16)], spacing: 20) {
-                        ForEach(videos) { v in
-                            Button(action: { onOpenVideo(v, [v]) }) {
-                                MacPosterCard(video: v)
+                        ForEach(videos) { agg in
+                            Button(action: { onOpenVideo(agg.primary, agg.variants) }) {
+                                MacPosterCard(
+                                    video: agg.primary,
+                                    sourceCount: agg.sourceCount > 1 ? agg.sourceCount : nil
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -373,13 +401,15 @@ struct MacExploreView: View {
     }
 
     private func loadInitial() async {
-        guard let src = selectedSource else { videos = []; return }
+        let srcs = targetSources
+        guard !srcs.isEmpty else { videos = []; return }
         isLoading = true
         errorText = nil
         currentPage = 1
         do {
-            videos = try await AppleCMSClient.shared.fetchByCategory(
-                source: src,
+            videos = try await AppleCMSClient.shared.fetchExplore(
+                sources: srcs,
+                platform: selectedPlatform,
                 category: selectedCategory,
                 sort: selectedSort,
                 page: 1
@@ -391,17 +421,19 @@ struct MacExploreView: View {
     }
 
     private func loadMore() async {
-        guard let src = selectedSource, !isLoadingMore else { return }
+        let srcs = targetSources
+        guard !srcs.isEmpty, !isLoadingMore else { return }
         isLoadingMore = true
         let next = currentPage + 1
-        if let batch = try? await AppleCMSClient.shared.fetchByCategory(
-            source: src,
+        if let batch = try? await AppleCMSClient.shared.fetchExplore(
+            sources: srcs,
+            platform: selectedPlatform,
             category: selectedCategory,
             sort: selectedSort,
             page: next
         ), !batch.isEmpty {
-            let existing = Set(videos.map { $0.id })
-            let unique = batch.filter { !existing.contains($0.id) }
+            let existing = Set(videos.map { $0.normalizedTitle })
+            let unique = batch.filter { !existing.contains($0.normalizedTitle) }
             if !unique.isEmpty {
                 videos.append(contentsOf: unique)
                 currentPage = next
