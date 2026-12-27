@@ -226,7 +226,6 @@ struct MacExploreView: View {
     @ObservedObject private var favoritesManager = FavoritesManager.shared
 
     @State private var selectedSourceID: String? = nil // nil = 全部資源（預設）
-    @State private var selectedPlatform: ExplorePlatform = .all
     @State private var selectedCategory: ExploreCategory = .latest
     @State private var selectedSort: ExploreSortOrder = .latest
     @State private var videos: [AggregatedVideo] = []
@@ -246,18 +245,26 @@ struct MacExploreView: View {
     }
 
     private var taskKey: String {
-        "\(selectedSource?.id ?? "ALL")_\(selectedPlatform.rawValue)_\(selectedCategory.rawValue)_\(selectedSort.rawValue)_\(sourceManager.activeSources.count)"
+        "\(selectedSource?.id ?? "ALL")_\(selectedCategory.rawValue)_\(selectedSort.rawValue)_\(sourceManager.activeSources.count)"
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Row 1: 主類 (全部 / Netflix / Disney / HBO / 紅果) + Source Picker (全部資源預設)
+                // Top controls: 5 Categories (最新上架/動漫/電影/電視劇/綜藝) + Sort + Source Picker (全部資源預設)
                 HStack(spacing: 8) {
-                    ForEach(ExplorePlatform.allCases) { plat in
-                        Button(plat.rawValue) { selectedPlatform = plat }
+                    ForEach(ExploreCategory.allCases) { cat in
+                        Button(cat.rawValue) { selectedCategory = cat }
                             .buttonStyle(.borderedProminent)
-                            .tint(selectedPlatform == plat ? .accentColor : Color.secondary.opacity(0.25))
+                            .tint(selectedCategory == cat ? .accentColor : Color.secondary.opacity(0.25))
+                    }
+
+                    Divider().frame(height: 18)
+
+                    ForEach(ExploreSortOrder.allCases) { ord in
+                        Button(ord.rawValue) { selectedSort = ord }
+                            .buttonStyle(.bordered)
+                            .tint(selectedSort == ord ? .accentColor : .secondary)
                     }
 
                     Spacer()
@@ -280,29 +287,6 @@ struct MacExploreView: View {
                     Button(action: { Task { await loadInitial() } }) {
                         Image(systemName: "arrow.clockwise")
                     }
-                }
-
-                // Row 2: 子類 (最新上架 / 動漫 / 電影 / 電視劇 / 綜藝) + 排序
-                HStack(spacing: 8) {
-                    ForEach(ExploreCategory.allCases) { cat in
-                        Button(cat.rawValue) { selectedCategory = cat }
-                            .buttonStyle(.bordered)
-                            .tint(selectedCategory == cat ? .accentColor : .secondary)
-                    }
-
-                    Divider().frame(height: 18)
-
-                    ForEach(ExploreSortOrder.allCases) { ord in
-                        Button(ord.rawValue) { selectedSort = ord }
-                            .buttonStyle(.bordered)
-                            .tint(selectedSort == ord ? .accentColor : .secondary)
-                    }
-
-                    Spacer()
-
-                    Text(selectedSource == nil ? "整合前 \(min(sourceManager.activeSources.count, 6)) 源 · 年份優先" : selectedSource!.name)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
 
                 // Favorites Row
@@ -355,7 +339,7 @@ struct MacExploreView: View {
                 if isLoading && videos.isEmpty {
                     HStack {
                         Spacer()
-                        ProgressView("載入「\(selectedPlatform.rawValue) · \(selectedCategory.rawValue)」中…").padding(40)
+                        ProgressView("載入「\(selectedCategory.rawValue) · \(selectedSort.rawValue)」中…").padding(40)
                         Spacer()
                     }
                 } else if let err = errorText, videos.isEmpty {
@@ -409,7 +393,6 @@ struct MacExploreView: View {
         do {
             videos = try await AppleCMSClient.shared.fetchExplore(
                 sources: srcs,
-                platform: selectedPlatform,
                 category: selectedCategory,
                 sort: selectedSort,
                 page: 1
@@ -427,7 +410,6 @@ struct MacExploreView: View {
         let next = currentPage + 1
         if let batch = try? await AppleCMSClient.shared.fetchExplore(
             sources: srcs,
-            platform: selectedPlatform,
             category: selectedCategory,
             sort: selectedSort,
             page: next

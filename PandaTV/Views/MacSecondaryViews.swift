@@ -612,6 +612,17 @@ struct MacSettingsView: View {
                 Section("偏好與資料") {
                     Toggle("自動跳過片頭／片尾", isOn: $skipManager.globalAutoSkipEnabled)
                     HStack(spacing: 10) {
+                        Button(sourceManager.isSyncingDailyPreset ? "更新每日片源中…" : "立即更新每日預設片源") {
+                            Task {
+                                if let res = await sourceManager.syncDailyPresetSources(force: true) {
+                                    banner = "已更新每日預設片源：\(res.vodCount) 點播源、\(res.liveCount) 直播源"
+                                } else {
+                                    banner = "每日片源更新失敗，請檢查網路或反代設定"
+                                }
+                            }
+                        }
+                        .disabled(sourceManager.isSyncingDailyPreset)
+
                         Button("恢復預設片源") {
                             sourceManager.restoreDefaultSources()
                             banner = "已恢復預設片源（已移除所有 18+ 片源）"

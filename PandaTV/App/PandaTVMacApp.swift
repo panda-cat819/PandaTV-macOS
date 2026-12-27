@@ -7,6 +7,7 @@ struct PandaTVMacApp: App {
             MacMainView()
                 .frame(minWidth: 960, minHeight: 640)
                 .task {
+                    await SourceManager.shared.syncDailyPresetSources(force: false)
                     if CloudSyncManager.shared.isSignedIn {
                         await CloudSyncManager.shared.syncAll(isInitialMerge: true)
                     }
