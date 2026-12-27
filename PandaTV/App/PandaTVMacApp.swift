@@ -6,6 +6,11 @@ struct PandaTVMacApp: App {
         WindowGroup {
             MacMainView()
                 .frame(minWidth: 960, minHeight: 640)
+                .task {
+                    if CloudSyncManager.shared.isSignedIn {
+                        await CloudSyncManager.shared.syncAll(isInitialMerge: true)
+                    }
+                }
         }
         .windowStyle(.titleBar)
     }

@@ -494,10 +494,17 @@ struct MacSettingsView: View {
     @ObservedObject private var sourceManager = SourceManager.shared
     @ObservedObject private var skipManager = SkipManager.shared
     @ObservedObject private var historyManager = HistoryManager.shared
+    @ObservedObject private var cloudSync = CloudSyncManager.shared
 
     @State private var isTesting = false
     @State private var importText = ""
     @State private var banner: String?
+    @State private var isRegisterMode = false
+    @State private var authEmail = ""
+    @State private var authPassword = ""
+    @State private var authConfirmPassword = ""
+    @State private var isAuthLoading = false
+    @State private var authError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -506,6 +513,81 @@ struct MacSettingsView: View {
             }
 
             List {
+                Section("☁️ 雲端帳號同步（iPhone / Android / Mac）") {
+                    if cloudSync.isSignedIn {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.crop.circle.fill")
+                                .font(.title2)
+                                .foregroundColor(.accentColor)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(cloudSync.userEmail).font(.subheadline.weight(.semibold))
+                                if let synced = cloudSync.lastSyncDate {
+                                    Text("上次同步：\(synced.formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                } else {
+                                    Text("已登入，將自動同步觀看紀錄、集數進度與收藏")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button(cloudSync.isSyncing ? "同步中…" : "立即同步") {
+                                Task {
+                                    await cloudSync.syncAll(isInitialMerge: true)
+                                    if cloudSync.lastError == nil {
+                                        banner = "雲端同步完成"
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(cloudSync.isSyncing)
+
+                            Button("登出") {
+                                cloudSync.signOut()
+                                banner = "已登出雲端帳號（本機資料保留）"
+                            }
+                            .foregroundColor(.red)
+                        }
+                        if let err = cloudSync.lastError {
+                            Text(err).font(.caption).foregroundColor(.red)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Picker("", selection: $isRegisterMode) {
+                                Text("登入帳號").tag(false)
+                                Text("註冊新帳號").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 260)
+
+                            HStack(spacing: 8) {
+                                TextField("Email 地址", text: $authEmail)
+                                    .textFieldStyle(.roundedBorder)
+                                SecureField("密碼（至少 6 碼）", text: $authPassword)
+                                    .textFieldStyle(.roundedBorder)
+                                if isRegisterMode {
+                                    SecureField("再次輸入密碼", text: $authConfirmPassword)
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                Button(isAuthLoading ? "處理中…" : (isRegisterMode ? "註冊並同步" : "登入並同步")) {
+                                    submitCloudAuth()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isAuthLoading || authEmail.trimmingCharacters(in: .whitespaces).isEmpty || authPassword.isEmpty)
+                            }
+
+                            if let err = authError {
+                                Text(err).font(.caption).foregroundColor(.red)
+                            }
+                            Text("登入後將透過 Google Cloud Firestore 跨裝置同步您的觀看紀錄、每集播放秒數、追劇收藏與跳過片頭設定。")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
                 Section("內地直連優化 / 自訂反代中轉（選填）") {
                     TextField("https://你的反代網域/?url=（留空直連）", text: $sourceManager.proxyPrefixURL)
                         .textFieldStyle(.roundedBorder)
@@ -593,6 +675,31 @@ struct MacSettingsView: View {
                     Text("點播片源 (\(sourceManager.activeSources.count)/\(sourceManager.sources.count) 啟用)")
                 }
             }
+        }
+    }
+
+    private func submitCloudAuth() {
+        authError = nil
+        if isRegisterMode && authPassword != authConfirmPassword {
+            authError = "兩次輸入的密碼不一致"
+            return
+        }
+        isAuthLoading = true
+        Task {
+            do {
+                if isRegisterMode {
+                    try await cloudSync.signUp(email: authEmail, password: authPassword)
+                    banner = "註冊成功，已同步本機紀錄至雲端"
+                } else {
+                    try await cloudSync.signIn(email: authEmail, password: authPassword)
+                    banner = "登入成功，已完成跨裝置同步"
+                }
+                authPassword = ""
+                authConfirmPassword = ""
+            } catch {
+                authError = error.localizedDescription
+            }
+            isAuthLoading = false
         }
     }
 }
