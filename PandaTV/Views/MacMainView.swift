@@ -317,22 +317,34 @@ struct MacExploreView: View {
                         HStack {
                             Text("繼續觀看").font(.headline)
                             Spacer()
-                            Button("清除紀錄") { historyManager.clearAll() }.font(.caption)
+                            Button("清除全部") { historyManager.clearAll() }.font(.caption)
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 14) {
-                                ForEach(historyManager.items.prefix(10)) { item in
-                                    Button(action: { onResume(item) }) {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            MacPosterCard(video: item.video).frame(width: 130)
-                                            ProgressView(value: item.progressRatio).frame(width: 130)
-                                            Text("\(item.episodeTitle) · \(item.formattedPosition)")
-                                                .font(.caption2)
-                                                .foregroundColor(.secondary)
-                                                .lineLimit(1)
+                                ForEach(historyManager.items.prefix(20)) { item in
+                                    ZStack(alignment: .topTrailing) {
+                                        Button(action: { onResume(item) }) {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                MacPosterCard(video: item.video).frame(width: 130)
+                                                ProgressView(value: item.progressRatio).frame(width: 130)
+                                                Text("\(item.episodeTitle) · \(item.formattedPosition)")
+                                                    .font(.caption2)
+                                                    .foregroundColor(.secondary)
+                                                    .lineLimit(1)
+                                            }
                                         }
+                                        .buttonStyle(.plain)
+
+                                        Button(action: { historyManager.remove(item) }) {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 18))
+                                                .foregroundColor(.white)
+                                                .background(Circle().fill(Color.black.opacity(0.65)))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(5)
+                                        .help("刪除此觀看紀錄")
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
                         }

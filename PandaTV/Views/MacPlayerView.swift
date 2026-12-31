@@ -205,9 +205,12 @@ final class MacPlayerController: ObservableObject {
                 durationSeconds: safeDur
             )
         } else if let off = currentOffline {
-            HistoryManager.shared.recordShowProgress(
-                showTitle: off.videoTitle,
-                groupName: "",
+            HistoryManager.shared.recordOfflineProgress(
+                videoID: off.videoID,
+                videoTitle: off.videoTitle,
+                posterURL: off.posterURL,
+                sourceName: off.sourceName,
+                streamURL: off.streamURL,
                 episodeIndex: off.episodeIndex,
                 episodeTitle: off.episodeTitle,
                 positionSeconds: pos,
